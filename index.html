@@ -1,0 +1,635 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Fire round buzzer</title>
+<meta name="claude:search" content="A live buzzer for a quiz game with two teams, Gen Z and Millennials. Players buzz in from their phones or at one shared laptop, and the host screen shows who pressed first, keeps the team scores and opens a steal round after a wrong answer. Works like the buzzer round in Family Feud style game shows.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;800&family=Lato:wght@400;700&display=swap">
+<style>
+:root {
+  /* Layout: one stage. Two team panels flank a status centre; phones get a single round button. */
+  --bg: #0e1526; --surface: #172039; --surface-2: #223054; --ink: #f3f6ff; --muted: #9fabc9; --line: #2d3c63;
+  --genz: #7fe3a6; --genz-ink: #062b18; --mill: #ffb23e; --mill-ink: #3a2300;
+  --go: #3d63ff; --go-ink: #ffffff; --bad: #ff6a57; --bad-ink: #2a0600;
+  --display: 'Montserrat', 'Arial Black', system-ui, sans-serif;
+  --body: 'Lato', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #eceff8; --surface: #ffffff; --surface-2: #dfe5f4; --ink: #101a35; --muted: #4f5b82; --line: #c7d0e8;
+    --genz: #157a46; --genz-ink: #ffffff; --mill: #a95d00; --mill-ink: #ffffff;
+    --go: #2a4ad6; --go-ink: #ffffff; --bad: #c9321f; --bad-ink: #ffffff;
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #eceff8; --surface: #ffffff; --surface-2: #dfe5f4; --ink: #101a35; --muted: #4f5b82; --line: #c7d0e8;
+  --genz: #157a46; --genz-ink: #ffffff; --mill: #a95d00; --mill-ink: #ffffff;
+  --go: #2a4ad6; --go-ink: #ffffff; --bad: #c9321f; --bad-ink: #ffffff;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--body);
+  padding-block: 20px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--go); outline-offset: 3px; }
+.wrap { max-width: 1120px; margin: 0 auto; }
+.t-genz { --team: var(--genz); --team-ink: var(--genz-ink); }
+.t-mill { --team: var(--mill); --team-ink: var(--mill-ink); }
+
+/* home */
+.home h1 { font-size: clamp(34px, 7vw, 64px); font-weight: 800; letter-spacing: -0.02em; line-height: 1.02; }
+.lede { color: var(--muted); max-width: 52ch; margin: 12px 0 28px; font-size: 18px; }
+.roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.role { text-align: left; background: var(--surface); border: 2px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 6px; align-content: start; }
+.role:hover { border-color: var(--go); }
+.role h2 { font-size: 20px; font-weight: 800; }
+.role p { margin: 0; color: var(--muted); }
+.tag { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+.setup { margin-top: 32px; max-width: 62ch; }
+.setup h3 { font-size: 16px; margin-bottom: 8px; }
+.setup ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--muted); }
+
+/* stage */
+.bar { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
+.brand { font-family: var(--display); font-weight: 800; font-size: 20px; }
+.brand small { font-family: var(--body); font-weight: 700; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-left: 10px; }
+.bar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.board { display: grid; gap: 14px; grid-template-columns: 1fr 1.5fr 1fr; grid-template-areas: "genz center mill"; }
+@media (max-width: 760px) { .board { grid-template-columns: 1fr 1fr; grid-template-areas: "center center" "genz mill"; } }
+.panel { background: var(--surface); border: 2px solid var(--line); border-radius: 16px; padding: 16px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.panel[data-team="genz"] { grid-area: genz; }
+.panel[data-team="mill"] { grid-area: mill; }
+.panel h2 { font-size: 15px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--team); }
+.score { font-family: var(--display); font-weight: 800; font-size: clamp(52px, 10vw, 120px); line-height: 1; font-variant-numeric: tabular-nums; }
+.score-edit { width: 100%; min-height: 40px; padding: 6px 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; font-variant-numeric: tabular-nums; }
+.panel[data-state="first"] { background: var(--team); border-color: var(--team); color: var(--team-ink); }
+.panel[data-state="first"] h2 { color: inherit; }
+.panel[data-state="locked"] { opacity: 0.45; }
+.hint { margin: 0; color: var(--muted); font-size: 14px; }
+.panel[data-state="first"] .hint { color: inherit; }
+.center { grid-area: center; border-radius: 16px; border: 2px solid var(--line); background: var(--surface); padding: 22px 18px; display: grid; gap: 8px; align-content: center; justify-items: center; text-align: center; min-height: 240px; min-width: 0; }
+.chip { font-size: 13px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.big { font-family: var(--display); font-weight: 800; font-size: clamp(30px, 6.5vw, 72px); line-height: 1.02; overflow-wrap: anywhere; max-width: 100%; }
+.center .sub { color: var(--muted); font-size: clamp(15px, 2.4vw, 20px); margin: 0; }
+.center[data-phase="open"] { border-color: var(--go); animation: pulse 1.4s ease-in-out infinite; }
+.center[data-phase="won"] { background: var(--team); border-color: var(--team); color: var(--team-ink); }
+.center[data-phase="won"] .sub, .center[data-phase="won"] .chip { color: inherit; opacity: 0.85; }
+@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--go) 55%, transparent); } 50% { box-shadow: 0 0 0 14px transparent; } }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+.controls .go { flex: 1 1 200px; }
+.note { margin: 12px 0 0; color: var(--muted); font-size: 14px; }
+.btn { min-height: 50px; padding: 0 20px; border-radius: 12px; border: 2px solid var(--line); background: var(--surface-2); font-weight: 700; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn.go { background: var(--go); border-color: var(--go); color: var(--go-ink); }
+.btn.right { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.btn.bad { background: var(--bad); border-color: var(--bad); color: var(--bad-ink); }
+.btn.ghost { background: transparent; }
+.btn.small { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.panel .btn { background: var(--team); border-color: var(--team); color: var(--team-ink); margin-top: 6px; }
+.panel[data-state="first"] .btn { background: transparent; border-color: currentColor; color: inherit; }
+.notice { margin: 12px 0 0; color: var(--bad); font-weight: 700; min-height: 1.45em; }
+.notice:empty { margin: 0; min-height: 0; }
+
+/* player */
+.play { max-width: 460px; margin: 0 auto; display: grid; gap: 18px; justify-items: center; text-align: center; }
+.who { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.pill { padding: 4px 12px; border-radius: 99px; background: var(--team); color: var(--team-ink); font-weight: 800; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; }
+.linkbtn { background: none; border: 0; text-decoration: underline; color: var(--muted); padding: 8px; }
+.buzzer {
+  width: min(80vw, 58vh, 380px); width: min(80vw, 58svh, 380px); aspect-ratio: 1; border-radius: 50%; border: 0;
+  font-family: var(--display); font-weight: 800; font-size: clamp(34px, 11vw, 64px);
+  background: var(--surface-2); color: var(--muted); box-shadow: inset 0 0 0 3px var(--line);
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.buzzer[data-phase="open"], .buzzer[data-phase="won"] { background: var(--team); color: var(--team-ink); box-shadow: 0 10px 0 rgba(0, 0, 0, 0.35); }
+.buzzer[data-phase="open"]:active { transform: translateY(8px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
+.buzzer[data-phase="won"] { animation: pulse 1.4s ease-in-out infinite; }
+.buzzer[data-phase="lost"] { box-shadow: inset 0 0 0 3px var(--bad); color: var(--bad); }
+.psub { margin: 0; font-size: 18px; min-height: 1.45em; }
+.mini { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mini b { color: var(--ink); }
+.join { width: 100%; display: grid; gap: 16px; text-align: left; }
+.join h1 { font-size: 30px; font-weight: 800; }
+.join label.field { display: grid; gap: 6px; font-weight: 700; }
+.join input[type="text"] { font: inherit; font-size: 18px; padding: 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--surface); color: var(--ink); width: 100%; }
+.join fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.join legend { font-weight: 700; padding: 0; margin-bottom: 8px; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tile { position: relative; display: block; }
+.tile input { position: absolute; opacity: 0; inset: 0; }
+.tile span { display: grid; place-items: center; min-height: 76px; border-radius: 14px; border: 2px solid var(--line); background: var(--surface); font-family: var(--display); font-weight: 800; padding: 6px; text-align: center; }
+.tile input:checked + span { background: var(--team); border-color: var(--team); color: var(--team-ink); }
+.tile input:focus-visible + span { outline: 3px solid var(--go); outline-offset: 3px; }
+.card { max-width: 520px; margin: 40px auto; background: var(--surface); border: 2px solid var(--line); border-radius: 16px; padding: 22px; display: grid; gap: 12px; }
+.card h2 { font-size: 22px; }
+.card p { margin: 0; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+
+<div id="app"></div>
+
+<script>
+(function () {
+  'use strict';
+  const POINTS = { right: 5, wrong: -3 };
+  const TEAMS = {
+    genz: { name: 'Gen Z', other: 'mill', key: 'A' },
+    mill: { name: 'Millennials', other: 'genz', key: 'L' }
+  };
+  const app = document.getElementById('app');
+  const state = { game: freshGame(), winner: null, error: '', loaded: false, slow: false };
+  let cleanup = null, mountId = 0, muted = false, ctx = null;
+
+  function freshGame() { return { round: 0, open: false, only: null, genz: 0, mill: 0, scoredRound: -1, scoresVisible: false }; }
+
+  function h(tag, props) {
+    const e = document.createElement(tag);
+    const p = props || {};
+    for (const k in p) {
+      const v = p[k];
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, '');
+      else if (v !== false && v != null) e.setAttribute(k, v);
+    }
+    for (let i = 2; i < arguments.length; i++) {
+      const kids = [].concat(arguments[i]);
+      for (const c of kids) {
+        if (c == null || c === false) continue;
+        e.append(c.nodeType ? c : document.createTextNode(String(c)));
+      }
+    }
+    return e;
+  }
+
+  /* ---------- sound ---------- */
+  function unlockAudio() {
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch (e) { /* no sound */ }
+  }
+  document.addEventListener('pointerdown', unlockAudio, { passive: true });
+  function blip(freq, at, dur, type, vol) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at;
+    o.type = type; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  function playBuzz() {
+    if (muted || !ctx) return;
+    try { blip(180, 0, 0.28, 'sawtooth', 0.25); blip(880, 0.3, 0.5, 'sine', 0.22); } catch (e) { /* no sound */ }
+  }
+
+  /* ---------- game rules ---------- */
+  function scorePatch(g, kind, w) {
+    const patch = { scoredRound: g.round };
+    patch[w.team] = g[w.team] + (kind === 'right' ? POINTS.right : POINTS.wrong);
+    if (kind === 'wrong') {
+      if (!g.only) { patch.round = g.round + 1; patch.open = true; patch.only = TEAMS[w.team].other; }
+      else { patch.open = false; }
+    }
+    return patch;
+  }
+  function winnerKey() {
+    const w = state.winner;
+    return w ? state.game.round + ':' + w.team + ':' + (w.uid || '') : '';
+  }
+  function noticeText() {
+    if (state.error) return state.error;
+    if (state.slow && !state.loaded) return 'Cannot reach the game yet. Check your connection.';
+    return '';
+  }
+
+  /* ---------- local engine (one shared screen) ---------- */
+  function localEngine(onChange) {
+    return {
+      canControl: true,
+      open(only) {
+        state.game = Object.assign({}, state.game, { round: state.game.round + 1, open: true, only: only || null, scoresVisible: false });
+        state.winner = null; onChange();
+      },
+      buzz(team) {
+        const g = state.game;
+        if (!g.open || state.winner || (g.only && g.only !== team)) return;
+        state.winner = { name: TEAMS[team].name + ' player', team: team, uid: '' };
+        onChange();
+      },
+      score(kind) {
+        const g = state.game, w = state.winner;
+        if (!w || g.scoredRound === g.round) return;
+        const p = scorePatch(g, kind, w);
+        state.game = Object.assign({}, g, p);
+        if (p.round !== undefined) state.winner = null;
+        onChange();
+      },
+      close() { state.game = Object.assign({}, state.game, { open: false }); onChange(); },
+      setScore(team, score) {
+        if ((team !== 'genz' && team !== 'mill') || !Number.isInteger(score)) return;
+        state.game = Object.assign({}, state.game, { [team]: score }); onChange();
+      },
+      setScoresVisible(visible) {
+        state.game = Object.assign({}, state.game, { scoresVisible: visible }); onChange();
+      },
+      resetScores() { state.game = Object.assign({}, state.game, { genz: 0, mill: 0 }); onChange(); }
+    };
+  }
+
+  /* ---------- shared game (db) ---------- */
+  function connect(db, onChange) {
+    const gameRef = db.doc('game/state');
+    let unsubRound = null, watching = -1, busy = false;
+    const unsubGame = gameRef.onSnapshot(function (snap) {
+      const d = snap.exists ? snap.data() : {};
+      state.game = Object.assign(freshGame(), d);
+      if (!snap.metadata.fromCache) state.loaded = true;
+      if (state.game.round !== watching) {
+        watching = state.game.round;
+        state.winner = null;
+        if (unsubRound) { unsubRound(); unsubRound = null; }
+        if (watching > 0) {
+          unsubRound = db.doc('rounds/r' + watching).onSnapshot(function (s) {
+            const w = s.exists ? s.data() : null;
+            state.winner = (w && w.name && (w.team === 'genz' || w.team === 'mill'))
+              ? { name: String(w.name).slice(0, 40), team: w.team, uid: String(w.uid || '') } : null;
+            onChange();
+          }, function () { onChange({ error: true }); });
+        }
+      }
+      onChange();
+    }, function () { onChange({ error: true }); });
+    return {
+      async write(patch) {
+        if (busy) return false;
+        busy = true;
+        try { await gameRef.set(Object.assign({}, state.game, patch)); return true; }
+        catch (e) { state.error = 'That did not save. Check that you are the owner or an editor, then try again.'; onChange(); return false; }
+        finally { busy = false; }
+      },
+      stop() {
+        unsubGame();
+        if (unsubRound) unsubRound();
+      }
+    };
+  }
+  function dbEngine(conn, canControl) {
+    return {
+      canControl: canControl,
+      open(only) { conn.write({ round: state.game.round + 1, open: true, only: only || null, scoresVisible: false }); },
+      buzz() {},
+      score(kind) {
+        const g = state.game, w = state.winner;
+        if (!w || g.scoredRound === g.round) return;
+        conn.write(scorePatch(g, kind, w));
+      },
+      setScore(team, score) {
+        if ((team !== 'genz' && team !== 'mill') || !Number.isInteger(score)) return;
+        conn.write({ [team]: score });
+      },
+      setScoresVisible(visible) { conn.write({ scoresVisible: visible }); },
+      close() { conn.write({ open: false }); },
+      resetScores() { conn.write({ genz: 0, mill: 0 }); }
+    };
+  }
+
+  /* ---------- storage for the player's name ---------- */
+  function loadMe() {
+    try {
+      const v = JSON.parse(localStorage.getItem('fireround.me') || 'null');
+      if (v && typeof v.name === 'string' && (v.team === 'genz' || v.team === 'mill')) return { name: v.name.slice(0, 20), team: v.team };
+    } catch (e) { /* none */ }
+    return null;
+  }
+  function saveMe(me) { try { localStorage.setItem('fireround.me', JSON.stringify(me)); } catch (e) { /* ignore */ } }
+
+  /* ---------- views ---------- */
+  function go(hash) { location.hash = hash; }
+
+  function blockedCard(title, text) {
+    app.replaceChildren(h('div', { class: 'card' },
+      h('h2', { text: title }), h('p', { text: text }),
+      h('button', { class: 'btn go', type: 'button', onclick: function () { go('laptop'); } }, 'Use Same screen instead'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: function () { go(''); } }, 'Back')));
+    return function () {};
+  }
+
+  function homeView() {
+    function role(tag, title, text, hash) {
+      return h('button', { class: 'role', type: 'button', onclick: function () { go(hash); } },
+        h('span', { class: 'tag', text: tag }), h('h2', { text: title }), h('p', { text: text }));
+    }
+    app.replaceChildren(h('div', { class: 'wrap home' },
+      h('h1', { text: 'Fire round buzzer' }),
+      h('p', { class: 'lede', text: 'Two teams, one question, first finger wins. Buzz from phones or from one shared laptop.' }),
+      h('div', { class: 'roles' },
+        role('Laptop with the slides', 'Host screen', 'Open the buzzers, see who was first, keep score. Phones connect to this screen.', 'host'),
+        role('On your phone', 'Player', 'Enter your name, pick a team and buzz. Needs a Claude sign-in and permission to contribute.', 'play'),
+        role('No phones needed', 'Same screen', 'Gen Z presses A, Millennials press L. Works for everyone, no sign-in.', 'laptop')),
+      h('div', { class: 'setup' },
+        h('h3', { text: 'Before the party' }),
+        h('ol', {},
+          h('li', { text: 'Open Share and give everyone who will buzz Contributor access. Phone players also need to be signed in to Claude.' }),
+          h('li', { text: 'On the laptop showing your slides, choose Host screen.' }),
+          h('li', { text: 'On their phones, players choose Player, type a name and pick a team.' }),
+          h('li', { text: 'Test with one phone before guests arrive. If it fails, Same screen needs no setup.' })))));
+    return function () {};
+  }
+
+  function stageView(mode, db, canControl) {
+    const local = mode === 'local';
+    let engine = null, conn = null, resetArmed = false, resetTimer = 0, loadTimer = 0, lastKey = winnerKey();
+
+    const scoreEls = {}, panelEls = {}, buzzBtns = {}, scoreInputs = {};
+    function panel(t) {
+      scoreEls[t] = h('div', { class: 'score' }, '0');
+      const kids = [h('h2', { text: TEAMS[t].name }), scoreEls[t]];
+      if (local || canControl) {
+        scoreInputs[t] = h('input', {
+          class: 'score-edit', type: 'number', step: '1', 'aria-label': 'Set ' + TEAMS[t].name + ' score',
+          onchange: function () {
+            const value = Number(scoreInputs[t].value);
+            if (scoreInputs[t].value.trim() !== '' && Number.isInteger(value)) engine.setScore(t, value);
+            else {
+              scoreInputs[t].value = String(state.game[t]);
+              render();
+            }
+          }
+        });
+        kids.push(scoreInputs[t]);
+      }
+      if (local) {
+        buzzBtns[t] = h('button', { class: 'btn', type: 'button', onclick: function () { engine.buzz(t); } }, 'Buzz \u00b7 ' + TEAMS[t].key);
+        kids.push(buzzBtns[t]);
+      }
+      panelEls[t] = h('section', { class: 'panel t-' + t, 'data-team': t }, kids);
+      return panelEls[t];
+    }
+    const roundChip = h('div', { class: 'chip' });
+    const big = h('div', { class: 'big' });
+    const sub = h('p', { class: 'sub' });
+    const center = h('section', { class: 'center', 'aria-live': 'polite' }, roundChip, big, sub);
+
+    const openBtn = h('button', { class: 'btn go', type: 'button', onclick: function () { unlockAudio(); engine.open(null); } }, 'Open buzzers');
+    const rightBtn = h('button', { class: 'btn right', type: 'button', onclick: function () { engine.score('right'); } }, 'Correct +' + POINTS.right);
+    const wrongBtn = h('button', { class: 'btn bad', type: 'button', onclick: function () { engine.score('wrong'); } }, 'Wrong \u2212' + Math.abs(POINTS.wrong));
+    const closeBtn = h('button', { class: 'btn', type: 'button', onclick: function () { engine.close(); } }, 'Close buzzers');
+    const scoresBtn = h('button', {
+      class: 'btn ghost', type: 'button',
+      onclick: function () { engine.setScoresVisible(!state.game.scoresVisible); }
+    }, 'Show scores to players');
+    const resetBtn = h('button', {
+      class: 'btn ghost small', type: 'button',
+      onclick: function () {
+        if (!resetArmed) {
+          resetArmed = true; resetBtn.textContent = 'Tap again to reset scores';
+          resetTimer = setTimeout(function () { resetArmed = false; resetBtn.textContent = 'Reset scores'; }, 3000);
+        } else {
+          clearTimeout(resetTimer); resetArmed = false; resetBtn.textContent = 'Reset scores'; engine.resetScores();
+        }
+      }
+    }, 'Reset scores');
+    const muteBtn = h('button', {
+      class: 'btn ghost small', type: 'button', 'aria-pressed': 'false',
+      onclick: function () { muted = !muted; muteBtn.setAttribute('aria-pressed', String(muted)); muteBtn.textContent = muted ? 'Sound off' : 'Sound on'; unlockAudio(); }
+    }, 'Sound on');
+    const homeBtn = h('button', { class: 'btn ghost small', type: 'button', onclick: function () { go(''); } }, 'Home');
+    const notice = h('p', { class: 'notice', role: 'status' });
+
+    const root = h('div', { class: 'wrap' },
+      h('div', { class: 'bar' },
+        h('div', { class: 'brand' }, 'Fire round', h('small', { text: local ? 'Same screen' : 'Host screen' })),
+        h('div', { class: 'bar-actions' }, muteBtn, homeBtn)),
+      h('div', { class: 'board' }, panel('genz'), center, panel('mill')),
+      (local || canControl) ? h('div', { class: 'controls' }, openBtn, rightBtn, wrongBtn, closeBtn, !local ? scoresBtn : null) : null,
+      (local || canControl) ? h('p', { class: 'note', text: 'A wrong answer opens a steal round for the other team.' + (local ? ' Gen Z buzzes with A, Millennials with L.' : '') }) : h('p', { class: 'note', text: 'You are watching. Only the owner or an editor can run the buzzers.' }),
+      (local || canControl) ? h('div', { class: 'controls' }, resetBtn) : null,
+      notice);
+    app.replaceChildren(root);
+
+    function render(info) {
+      if (info && info.error) state.error = 'Lost the connection to the game. Reload the page to reconnect.';
+      const g = state.game, w = state.winner;
+      const phase = w ? 'won' : (g.open ? 'open' : 'closed');
+      const scored = !!w && g.scoredRound === g.round;
+      center.dataset.phase = phase;
+      center.className = 'center' + (w ? ' t-' + w.team : '');
+      roundChip.textContent = g.round ? 'Round ' + g.round : 'Ready';
+      if (w) {
+        big.textContent = w.name;
+        sub.textContent = TEAMS[w.team].name + ' buzzed first' + (scored ? ' \u00b7 scored' : '');
+      } else if (g.open) {
+        big.textContent = 'Buzzers open';
+        sub.textContent = g.only ? 'Steal round: only ' + TEAMS[g.only].name + ' can buzz' : 'Fastest finger first';
+      } else {
+        big.textContent = 'Buzzers closed';
+        sub.textContent = g.round ? 'Waiting for the next question' : 'Open the buzzers when the question is read';
+      }
+      ['genz', 'mill'].forEach(function (t) {
+        scoreEls[t].textContent = String(g[t]);
+        if (scoreInputs[t] && document.activeElement !== scoreInputs[t]) scoreInputs[t].value = String(g[t]);
+        panelEls[t].dataset.state = (w && w.team === t) ? 'first' : ((g.open && !w && g.only && g.only !== t) ? 'locked' : '');
+        if (buzzBtns[t]) buzzBtns[t].disabled = !(g.open && !w && (!g.only || g.only === t));
+      });
+      openBtn.textContent = (w || g.open) ? 'Next question' : 'Open buzzers';
+      rightBtn.disabled = !(w && !scored);
+      wrongBtn.disabled = !(w && !scored);
+      closeBtn.disabled = !(g.open && !w);
+      if (!local && canControl) {
+        scoresBtn.textContent = g.scoresVisible ? 'Hide scores from players' : 'Show scores to players';
+        scoresBtn.setAttribute('aria-pressed', String(!!g.scoresVisible));
+      }
+      notice.textContent = noticeText();
+      const key = winnerKey();
+      if (key && key !== lastKey) playBuzz();
+      lastKey = key;
+    }
+
+    const onKey = function (e) {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'a') engine.buzz('genz');
+      else if (k === 'l') engine.buzz('mill');
+    };
+    if (local) {
+      engine = localEngine(render);
+      window.addEventListener('keydown', onKey);
+    } else {
+      conn = connect(db, render);
+      engine = dbEngine(conn, canControl);
+      loadTimer = setTimeout(function () { if (!state.loaded) { state.slow = true; render(); } }, 10000);
+    }
+    render();
+    return function () {
+      if (conn) conn.stop();
+      window.removeEventListener('keydown', onKey);
+      clearTimeout(loadTimer); clearTimeout(resetTimer);
+    };
+  }
+
+  function playView(db, uid, canWrite) {
+    let me = loadMe(), wonRound = -1, pending = false, conn = null, prevPhase = '', loadTimer = 0;
+    const root = h('div', { class: 'play' });
+    app.replaceChildren(root);
+    function stop() { if (conn) conn.stop(); conn = null; clearTimeout(loadTimer); }
+
+    function showJoin() {
+      stop();
+      root.className = 'play';
+      const nameIn = h('input', { id: 'pname', type: 'text', name: 'name', maxlength: '20', autocomplete: 'given-name', value: me ? me.name : '' });
+      function tile(t) {
+        return h('label', { class: 'tile t-' + t, for: 'team-' + t },
+          h('input', { type: 'radio', name: 'team', id: 'team-' + t, value: t, checked: !!(me && me.team === t) }),
+          h('span', { text: TEAMS[t].name }));
+      }
+      const err = h('p', { class: 'notice', role: 'alert' });
+      const form = h('form', { class: 'join' },
+        h('h1', { text: 'Join the game' }),
+        h('label', { class: 'field', for: 'pname' }, 'Your name', nameIn),
+        h('fieldset', {}, h('legend', { text: 'Your team' }), h('div', { class: 'tiles' }, tile('genz'), tile('mill'))),
+        err,
+        h('button', { class: 'btn go', type: 'submit' }, 'Join'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: function () { go(''); } }, 'Back'));
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        const name = nameIn.value.trim();
+        const sel = form.querySelector('input[name="team"]:checked');
+        if (!name) { err.textContent = 'Add your name.'; return; }
+        if (!sel) { err.textContent = 'Pick a team.'; return; }
+        me = { name: name, team: sel.value };
+        saveMe(me);
+        showGame();
+      });
+      root.replaceChildren(form);
+    }
+
+    function showGame() {
+      stop();
+      root.className = 'play t-' + me.team;
+      const buzzer = h('button', { class: 'buzzer', type: 'button' }, 'Wait');
+      const sub = h('p', { class: 'psub', role: 'status' });
+      const sGenz = h('b', {}, '0'), sMill = h('b', {}, '0');
+      const mini = h('p', { class: 'mini' }, 'Gen Z ', sGenz, ' \u00b7 Millennials ', sMill);
+      const scoresHidden = h('p', { class: 'mini', hidden: true }, 'Scores hidden until the host shows them.');
+      const notice = h('p', { class: 'notice', role: 'alert' });
+      root.replaceChildren(
+        h('div', { class: 'who' }, h('span', { class: 'pill', text: TEAMS[me.team].name }), h('strong', { text: me.name }),
+          h('button', { class: 'linkbtn', type: 'button', onclick: showJoin }, 'Change')),
+        buzzer, sub, mini, scoresHidden, notice);
+
+      async function doBuzz() {
+        const g = state.game;
+        if (pending || !g.open || state.winner || wonRound === g.round || canWrite === false) return;
+        if (g.only && g.only !== me.team) return;
+        const round = g.round;
+        pending = true; render();
+        try {
+          const r = await db.doc('rounds/r' + round).acquire({
+            holder: uid, ttlMs: 600000,
+            data: { name: me.name, team: me.team, uid: uid, at: Date.now() }
+          });
+          if (r && r.acquired) {
+            wonRound = round;
+            try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* ignore */ }
+          }
+        } catch (e) {
+          state.error = (e && e.code === 'invalid_argument')
+            ? 'You are not allowed to buzz. Ask the host to give you Contributor access.'
+            : 'That buzz did not go through. Tap again.';
+        }
+        pending = false; render();
+      }
+      buzzer.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse' && e.button !== 0) return; doBuzz(); });
+      buzzer.addEventListener('click', function (e) { if (e.detail === 0) doBuzz(); });
+
+      function render(info) {
+        if (info && info.error) state.error = 'Lost the connection to the game. Reload the page to rejoin.';
+        const g = state.game, w = state.winner;
+        let phase;
+        if (wonRound === g.round) phase = 'won';
+        else if (w) phase = (w.uid === uid) ? 'won' : 'lost';
+        else if (!g.open) phase = 'closed';
+        else if (g.only && g.only !== me.team) phase = 'locked';
+        else phase = 'open';
+        let label, text;
+        if (phase === 'closed') { label = 'Wait'; text = 'The host has not opened the buzzers yet.'; }
+        else if (phase === 'open') { label = 'BUZZ'; text = 'Tap as soon as you know it.'; }
+        else if (phase === 'locked') { label = 'Locked'; text = 'Steal round: only ' + TEAMS[g.only].name + ' can buzz.'; }
+        else if (phase === 'won') { label = 'First!'; text = 'Say your answer out loud.'; }
+        else { label = 'Too slow'; text = w.name + ' buzzed first.'; }
+        if (phase === 'open' && canWrite === false) { label = 'No access'; text = 'Ask the host to set Share access to Contributor.'; }
+        if (pending) label = '\u2026';
+        buzzer.dataset.phase = phase;
+        buzzer.disabled = phase !== 'open' || pending || canWrite === false;
+        buzzer.textContent = label;
+        sub.textContent = text;
+        if (g.scoresVisible) {
+          sGenz.textContent = String(g.genz);
+          sMill.textContent = String(g.mill);
+          mini.hidden = false;
+          scoresHidden.hidden = true;
+        } else {
+          mini.hidden = true;
+          scoresHidden.hidden = false;
+        }
+        notice.textContent = noticeText();
+        if (phase === 'won' && prevPhase !== 'won') playBuzz();
+        prevPhase = phase;
+      }
+      conn = connect(db, render);
+      loadTimer = setTimeout(function () { if (!state.loaded) { state.slow = true; render(); } }, 10000);
+      render();
+    }
+
+    if (me) showGame(); else showJoin();
+    return stop;
+  }
+
+  /* ---------- entry ---------- */
+  async function getCap(name) {
+    try { return (window.claude && window.claude.use) ? await window.claude.use(name) : null; } catch (e) { return null; }
+  }
+  function route() {
+    const hash = location.hash.replace('#', '');
+    return (hash === 'host' || hash === 'play' || hash === 'laptop') ? hash : 'home';
+  }
+  async function mount() {
+    if (cleanup) { cleanup(); cleanup = null; }
+    const my = ++mountId;
+    state.game = freshGame(); state.winner = null; state.error = ''; state.loaded = false; state.slow = false;
+    const r = route();
+    if (r === 'home') { cleanup = homeView(); return; }
+    if (r === 'laptop') { cleanup = stageView('local', null, true); return; }
+    app.replaceChildren(h('div', { class: 'card' }, h('p', { text: 'Connecting\u2026' })));
+    const results = await Promise.all([getCap('db'), getCap('user')]);
+    if (my !== mountId) return;
+    const db = results[0], user = results[1];
+    if (r === 'host') {
+      if (!db) { cleanup = blockedCard('Live buzzing is not available here', 'This view cannot reach the shared game. Same screen works on any laptop without it.'); return; }
+      let canControl = false;
+      try { canControl = user ? !!(await user.canEdit()) : false; } catch (e) { /* view only */ }
+      if (my !== mountId) return;
+      cleanup = stageView('db', db, canControl);
+      return;
+    }
+    let uid = null, canWrite = null;
+    try { uid = user ? await user.id() : null; } catch (e) { /* none */ }
+    if (!db || !uid) { cleanup = blockedCard('Phone buzzing needs a Claude sign-in', 'Open this link while signed in to Claude. Without an account, play on the Same screen.'); return; }
+    try { canWrite = await user.can('data.write'); } catch (e) { /* unknown */ }
+    if (my !== mountId) return;
+    cleanup = playView(db, uid, canWrite);
+  }
+  window.addEventListener('hashchange', mount);
+  mount();
+})();
+</script>
+
+</body></html>
