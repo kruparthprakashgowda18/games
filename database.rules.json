@@ -1,0 +1,21 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "games": {
+      "$game": {
+        ".read": "auth != null",
+        ".write": "auth != null && !data.exists() && newData.child('hostUid').val() === auth.uid",
+        "state": {
+          ".write": "auth != null && root.child('games').child($game).child('hostUid').val() === auth.uid"
+        },
+        "rounds": {
+          "$round": {
+            ".write": "auth != null && !data.exists() && root.child('games').child($game).child('state').child('open').val() === true && newData.child('round').val() === root.child('games').child($game).child('state').child('round').val() && (root.child('games').child($game).child('state').child('only').val() === null || root.child('games').child($game).child('state').child('only').val() === newData.child('team').val())",
+            ".validate": "newData.hasChildren(['uid', 'name', 'team', 'round', 'at']) && newData.child('uid').val() === auth.uid && newData.child('name').isString() && newData.child('name').val().length > 0 && newData.child('name').val().length <= 20 && (newData.child('team').val() === 'genz' || newData.child('team').val() === 'mill')"
+          }
+        }
+      }
+    }
+  }
+}

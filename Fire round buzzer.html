@@ -1,8 +1,10 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
 <title>Fire round buzzer</title>
-<meta name="claude:search" content="A live buzzer for a quiz game with two teams, Gen Z and Millennials. Players buzz in from their phones or at one shared laptop, and the host screen shows who pressed first, keeps the team scores and opens a steal round after a wrong answer. Works like the buzzer round in Family Feud style game shows.">
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@600;800&family=Lato:wght@400;700&display=swap">
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<script src="firebase-config.js"></script>
 <style>
 :root {
   /* Layout: one stage. Two team panels flank a status centre; phones get a single round button. */
@@ -146,7 +148,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   const state = { game: freshGame(), winner: null, error: '', loaded: false, slow: false };
   let cleanup = null, mountId = 0, muted = false, ctx = null;
 
-  function freshGame() { return { round: 0, open: false, only: null, genz: 0, mill: 0, scoredRound: -1, scoresVisible: false }; }
+  function freshGame() { return { round: 0, open: false, only: null, genz: 0, mill: 0, scoredRound: -1 }; }
 
   function h(tag, props) {
     const e = document.createElement(tag);
@@ -210,12 +212,105 @@ button { font: inherit; color: inherit; cursor: pointer; }
     return '';
   }
 
+  /* ---------- anonymous realtime backend ---------- */
+  function firebaseConfigured() {
+    const c = window.FIREBASE_CONFIG;
+    return c && c.apiKey && c.apiKey !== 'YOUR_FIREBASE_API_KEY'
+      && c.projectId && c.projectId !== 'YOUR_PROJECT_ID'
+      && c.authDomain && c.authDomain !== 'YOUR_PROJECT_ID.firebaseapp.com'
+      && c.databaseURL && c.databaseURL !== 'YOUR_FIREBASE_DATABASE_URL'
+      && c.appId && c.appId !== 'YOUR_FIREBASE_APP_ID';
+  }
+
+  async function connectFirebase() {
+    if (!window.firebase) {
+      throw new Error('Could not load Firebase. Check your internet connection and reload.');
+    }
+    if (!firebaseConfigured()) {
+      throw new Error('Add your Firebase web app settings to firebase-config.js and set up Realtime Database to enable phone play.');
+    }
+    if (!firebase.apps.length) firebase.initializeApp(window.FIREBASE_CONFIG);
+    const auth = firebase.auth();
+    const user = auth.currentUser || (await auth.signInAnonymously()).user;
+    return { db: firebase.database(), uid: user.uid };
+  }
+
+  function randomGameCode() {
+    const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, function (n) { return alphabet[n % alphabet.length]; }).join('');
+  }
+
+  async function createRoom(db, uid) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const code = randomGameCode();
+      const ref = db.ref('games/' + code);
+      const result = await ref.transaction(function (current) {
+        return current === null ? { hostUid: uid, state: freshGame() } : undefined;
+      }, undefined, false);
+      if (result.committed) return { code: code, ref: ref };
+    }
+    throw new Error('Could not create a game room. Please try again.');
+  }
+
+  function connect(roomRef, onChange) {
+    const stateRef = roomRef.child('state');
+    let watching = -1, roundRef = null, roundHandler = null;
+    const stateHandler = function (snap) {
+      if (!snap.exists()) {
+        state.error = 'This game room no longer exists.';
+        onChange();
+        return;
+      }
+      state.game = Object.assign(freshGame(), snap.val() || {});
+      state.loaded = true;
+      state.error = '';
+      if (state.game.round !== watching) {
+        watching = state.game.round;
+        state.winner = null;
+        if (roundRef && roundHandler) roundRef.off('value', roundHandler);
+        roundRef = watching > 0 ? roomRef.child('rounds/' + watching) : null;
+        roundHandler = roundRef ? function (winnerSnap) {
+          const w = winnerSnap.val();
+          state.winner = (w && w.name && (w.team === 'genz' || w.team === 'mill'))
+            ? { name: String(w.name).slice(0, 20), team: w.team, uid: String(w.uid || '') } : null;
+          if (state.winner) state.error = '';
+          onChange();
+        } : null;
+        if (roundRef) roundRef.on('value', roundHandler, function () { onChange({ error: true }); });
+      }
+      onChange();
+    };
+    const errorHandler = function () { onChange({ error: true }); };
+    stateRef.on('value', stateHandler, errorHandler);
+    return {
+      async write(patch) {
+        try { await stateRef.update(patch); return true; }
+        catch (e) {
+          state.error = 'That did not save. Check the Firebase database rules and try again.';
+          onChange();
+          return false;
+        }
+      },
+      async buzz(round, data) {
+        const result = await roomRef.child('rounds/' + round).transaction(function (current) {
+          return current === null ? data : undefined;
+        }, undefined, false);
+        return result.committed;
+      },
+      stop() {
+        stateRef.off('value', stateHandler);
+        if (roundRef && roundHandler) roundRef.off('value', roundHandler);
+      }
+    };
+  }
+
   /* ---------- local engine (one shared screen) ---------- */
   function localEngine(onChange) {
     return {
-      canControl: true,
       open(only) {
-        state.game = Object.assign({}, state.game, { round: state.game.round + 1, open: true, only: only || null, scoresVisible: false });
+        state.game = Object.assign({}, state.game, { round: state.game.round + 1, open: true, only: only || null });
         state.winner = null; onChange();
       },
       buzz(team) {
@@ -237,54 +332,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
         if ((team !== 'genz' && team !== 'mill') || !Number.isInteger(score)) return;
         state.game = Object.assign({}, state.game, { [team]: score }); onChange();
       },
-      setScoresVisible(visible) {
-        state.game = Object.assign({}, state.game, { scoresVisible: visible }); onChange();
-      },
       resetScores() { state.game = Object.assign({}, state.game, { genz: 0, mill: 0 }); onChange(); }
     };
   }
 
-  /* ---------- shared game (db) ---------- */
-  function connect(db, onChange) {
-    const gameRef = db.doc('game/state');
-    let unsubRound = null, watching = -1, busy = false;
-    const unsubGame = gameRef.onSnapshot(function (snap) {
-      const d = snap.exists ? snap.data() : {};
-      state.game = Object.assign(freshGame(), d);
-      if (!snap.metadata.fromCache) state.loaded = true;
-      if (state.game.round !== watching) {
-        watching = state.game.round;
-        state.winner = null;
-        if (unsubRound) { unsubRound(); unsubRound = null; }
-        if (watching > 0) {
-          unsubRound = db.doc('rounds/r' + watching).onSnapshot(function (s) {
-            const w = s.exists ? s.data() : null;
-            state.winner = (w && w.name && (w.team === 'genz' || w.team === 'mill'))
-              ? { name: String(w.name).slice(0, 40), team: w.team, uid: String(w.uid || '') } : null;
-            onChange();
-          }, function () { onChange({ error: true }); });
-        }
-      }
-      onChange();
-    }, function () { onChange({ error: true }); });
+  function realtimeEngine(conn) {
     return {
-      async write(patch) {
-        if (busy) return false;
-        busy = true;
-        try { await gameRef.set(Object.assign({}, state.game, patch)); return true; }
-        catch (e) { state.error = 'That did not save. Check that you are the owner or an editor, then try again.'; onChange(); return false; }
-        finally { busy = false; }
-      },
-      stop() {
-        unsubGame();
-        if (unsubRound) unsubRound();
-      }
-    };
-  }
-  function dbEngine(conn, canControl) {
-    return {
-      canControl: canControl,
-      open(only) { conn.write({ round: state.game.round + 1, open: true, only: only || null, scoresVisible: false }); },
+      open(only) { conn.write({ round: state.game.round + 1, open: true, only: only || null }); },
       buzz() {},
       score(kind) {
         const g = state.game, w = state.winner;
@@ -295,11 +349,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
         if ((team !== 'genz' && team !== 'mill') || !Number.isInteger(score)) return;
         conn.write({ [team]: score });
       },
-      setScoresVisible(visible) { conn.write({ scoresVisible: visible }); },
       close() { conn.write({ open: false }); },
       resetScores() { conn.write({ genz: 0, mill: 0 }); }
     };
   }
+
 
   /* ---------- storage for the player's name ---------- */
   function loadMe() {
@@ -331,20 +385,19 @@ button { font: inherit; color: inherit; cursor: pointer; }
       h('h1', { text: 'Fire round buzzer' }),
       h('p', { class: 'lede', text: 'Two teams, one question, first finger wins. Buzz from phones or from one shared laptop.' }),
       h('div', { class: 'roles' },
-        role('Laptop with the slides', 'Host screen', 'Open the buzzers, see who was first, keep score. Phones connect to this screen.', 'host'),
-        role('On your phone', 'Player', 'Enter your name, pick a team and buzz. Needs a Claude sign-in and permission to contribute.', 'play'),
-        role('No phones needed', 'Same screen', 'Gen Z presses A, Millennials press L. Works for everyone, no sign-in.', 'laptop')),
+          role('Laptop with the slides', 'Host screen', 'Create a room, share the player link, see who buzzes first and update scores.', 'host'),
+          role('On your phone', 'Join as player', 'Open the host link, enter your name and team, then buzz. No account needed.', 'play'),
+          role('No phones needed', 'Same screen', 'Gen Z presses A, Millennials press L on the laptop.', 'laptop')),
       h('div', { class: 'setup' },
         h('h3', { text: 'Before the party' }),
         h('ol', {},
-          h('li', { text: 'Open Share and give everyone who will buzz Contributor access. Phone players also need to be signed in to Claude.' }),
-          h('li', { text: 'On the laptop showing your slides, choose Host screen.' }),
-          h('li', { text: 'On their phones, players choose Player, type a name and pick a team.' }),
-          h('li', { text: 'Test with one phone before guests arrive. If it fails, Same screen needs no setup.' })))));
+            h('li', { text: 'The host opens Host screen and shares the player link or room code.' }),
+            h('li', { text: 'Players open the link, enter a name and choose a team. No sign-in screen is shown.' }),
+            h('li', { text: 'The host opens each round, sees the first player to buzz and updates the score.' })))));
     return function () {};
   }
 
-  function stageView(mode, db, canControl) {
+  function stageView(mode, roomRef, roomCode) {
     const local = mode === 'local';
     let engine = null, conn = null, resetArmed = false, resetTimer = 0, loadTimer = 0, lastKey = winnerKey();
 
@@ -352,7 +405,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     function panel(t) {
       scoreEls[t] = h('div', { class: 'score' }, '0');
       const kids = [h('h2', { text: TEAMS[t].name }), scoreEls[t]];
-      if (local || canControl) {
+      if (local || roomCode) {
         scoreInputs[t] = h('input', {
           class: 'score-edit', type: 'number', step: '1', 'aria-label': 'Set ' + TEAMS[t].name + ' score',
           onchange: function () {
@@ -382,10 +435,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
     const rightBtn = h('button', { class: 'btn right', type: 'button', onclick: function () { engine.score('right'); } }, 'Correct +' + POINTS.right);
     const wrongBtn = h('button', { class: 'btn bad', type: 'button', onclick: function () { engine.score('wrong'); } }, 'Wrong \u2212' + Math.abs(POINTS.wrong));
     const closeBtn = h('button', { class: 'btn', type: 'button', onclick: function () { engine.close(); } }, 'Close buzzers');
-    const scoresBtn = h('button', {
-      class: 'btn ghost', type: 'button',
-      onclick: function () { engine.setScoresVisible(!state.game.scoresVisible); }
-    }, 'Show scores to players');
+    const shareLink = !local ? h('input', {
+      class: 'score-edit', type: 'url', readonly: true, 'aria-label': 'Player join link',
+      value: location.href.split('#')[0] + '#play/' + roomCode
+    }) : null;
+    const copyLinkBtn = !local ? h('button', {
+      class: 'btn small', type: 'button',
+      onclick: async function () {
+        try {
+          await navigator.clipboard.writeText(shareLink.value);
+          notice.textContent = 'Player link copied.';
+        } catch (e) {
+          shareLink.select();
+          notice.textContent = 'Copy the selected player link.';
+        }
+      }
+    }, 'Copy player link') : null;
     const resetBtn = h('button', {
       class: 'btn ghost small', type: 'button',
       onclick: function () {
@@ -408,10 +473,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
       h('div', { class: 'bar' },
         h('div', { class: 'brand' }, 'Fire round', h('small', { text: local ? 'Same screen' : 'Host screen' })),
         h('div', { class: 'bar-actions' }, muteBtn, homeBtn)),
+      !local ? h('div', { class: 'controls' },
+        h('span', { class: 'chip', text: 'Game code: ' + roomCode }),
+        h('label', { class: 'join field' }, 'Share this link with players', shareLink), copyLinkBtn) : null,
       h('div', { class: 'board' }, panel('genz'), center, panel('mill')),
-      (local || canControl) ? h('div', { class: 'controls' }, openBtn, rightBtn, wrongBtn, closeBtn, !local ? scoresBtn : null) : null,
-      (local || canControl) ? h('p', { class: 'note', text: 'A wrong answer opens a steal round for the other team.' + (local ? ' Gen Z buzzes with A, Millennials with L.' : '') }) : h('p', { class: 'note', text: 'You are watching. Only the owner or an editor can run the buzzers.' }),
-      (local || canControl) ? h('div', { class: 'controls' }, resetBtn) : null,
+      h('div', { class: 'controls' }, openBtn, rightBtn, wrongBtn, closeBtn),
+      h('p', { class: 'note', text: 'A wrong answer opens a steal round for the other team.' + (local ? ' Gen Z buzzes with A, Millennials with L.' : '') }),
+      h('div', { class: 'controls' }, resetBtn),
       notice);
     app.replaceChildren(root);
 
@@ -443,10 +511,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
       rightBtn.disabled = !(w && !scored);
       wrongBtn.disabled = !(w && !scored);
       closeBtn.disabled = !(g.open && !w);
-      if (!local && canControl) {
-        scoresBtn.textContent = g.scoresVisible ? 'Hide scores from players' : 'Show scores to players';
-        scoresBtn.setAttribute('aria-pressed', String(!!g.scoresVisible));
-      }
       notice.textContent = noticeText();
       const key = winnerKey();
       if (key && key !== lastKey) playBuzz();
@@ -463,8 +527,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
       engine = localEngine(render);
       window.addEventListener('keydown', onKey);
     } else {
-      conn = connect(db, render);
-      engine = dbEngine(conn, canControl);
+      conn = connect(roomRef, render);
+      engine = realtimeEngine(conn);
       loadTimer = setTimeout(function () { if (!state.loaded) { state.slow = true; render(); } }, 10000);
     }
     render();
@@ -475,8 +539,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
     };
   }
 
-  function playView(db, uid, canWrite) {
-    let me = loadMe(), wonRound = -1, pending = false, conn = null, prevPhase = '', loadTimer = 0;
+  function playView(db, uid, roomCode) {
+    let me = loadMe(), pending = false, conn = null, prevPhase = '', loadTimer = 0;
+    let roomRef = roomCode ? db.ref('games/' + roomCode) : null;
     const root = h('div', { class: 'play' });
     app.replaceChildren(root);
     function stop() { if (conn) conn.stop(); conn = null; clearTimeout(loadTimer); }
@@ -484,6 +549,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     function showJoin() {
       stop();
       root.className = 'play';
+      const roomIn = h('input', { id: 'room-code', type: 'text', name: 'room', maxlength: '8', autocomplete: 'off', value: roomCode || '' });
       const nameIn = h('input', { id: 'pname', type: 'text', name: 'name', maxlength: '20', autocomplete: 'given-name', value: me ? me.name : '' });
       function tile(t) {
         return h('label', { class: 'tile t-' + t, for: 'team-' + t },
@@ -493,20 +559,32 @@ button { font: inherit; color: inherit; cursor: pointer; }
       const err = h('p', { class: 'notice', role: 'alert' });
       const form = h('form', { class: 'join' },
         h('h1', { text: 'Join the game' }),
+        h('label', { class: 'field', for: 'room-code' }, 'Game code', roomIn),
         h('label', { class: 'field', for: 'pname' }, 'Your name', nameIn),
         h('fieldset', {}, h('legend', { text: 'Your team' }), h('div', { class: 'tiles' }, tile('genz'), tile('mill'))),
         err,
         h('button', { class: 'btn go', type: 'submit' }, 'Join'),
         h('button', { class: 'btn ghost', type: 'button', onclick: function () { go(''); } }, 'Back'));
-      form.addEventListener('submit', function (e) {
+      form.addEventListener('submit', async function (e) {
         e.preventDefault();
         const name = nameIn.value.trim();
+        const code = roomIn.value.trim().toUpperCase();
         const sel = form.querySelector('input[name="team"]:checked');
+        if (!/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(code)) { err.textContent = 'Enter the 8-character game code from the host.'; return; }
         if (!name) { err.textContent = 'Add your name.'; return; }
         if (!sel) { err.textContent = 'Pick a team.'; return; }
+        err.textContent = 'Joining…';
+        try {
+          const room = await db.ref('games/' + code).once('value');
+          if (!room.exists()) { err.textContent = 'Game not found. Check the code with the host.'; return; }
+        } catch (e) {
+          err.textContent = 'Could not join. Check your connection and Firebase setup.';
+          return;
+        }
         me = { name: name, team: sel.value };
         saveMe(me);
-        showGame();
+        if (code === roomCode) showGame();
+        else go('play/' + code);
       });
       root.replaceChildren(form);
     }
@@ -518,32 +596,29 @@ button { font: inherit; color: inherit; cursor: pointer; }
       const sub = h('p', { class: 'psub', role: 'status' });
       const sGenz = h('b', {}, '0'), sMill = h('b', {}, '0');
       const mini = h('p', { class: 'mini' }, 'Gen Z ', sGenz, ' \u00b7 Millennials ', sMill);
-      const scoresHidden = h('p', { class: 'mini', hidden: true }, 'Scores hidden until the host shows them.');
       const notice = h('p', { class: 'notice', role: 'alert' });
       root.replaceChildren(
         h('div', { class: 'who' }, h('span', { class: 'pill', text: TEAMS[me.team].name }), h('strong', { text: me.name }),
           h('button', { class: 'linkbtn', type: 'button', onclick: showJoin }, 'Change')),
-        buzzer, sub, mini, scoresHidden, notice);
+        buzzer, sub, mini, notice);
 
       async function doBuzz() {
         const g = state.game;
-        if (pending || !g.open || state.winner || wonRound === g.round || canWrite === false) return;
+        if (pending || !g.open || state.winner) return;
         if (g.only && g.only !== me.team) return;
         const round = g.round;
         pending = true; render();
         try {
-          const r = await db.doc('rounds/r' + round).acquire({
-            holder: uid, ttlMs: 600000,
-            data: { name: me.name, team: me.team, uid: uid, at: Date.now() }
+          const committed = await conn.buzz(round, {
+            name: me.name, team: me.team, uid: uid, round: round, at: Date.now()
           });
-          if (r && r.acquired) {
-            wonRound = round;
+          if (committed) {
             try { if (navigator.vibrate) navigator.vibrate(120); } catch (e) { /* ignore */ }
+          } else if (!state.winner) {
+            state.error = 'Someone else buzzed first.';
           }
         } catch (e) {
-          state.error = (e && e.code === 'invalid_argument')
-            ? 'You are not allowed to buzz. Ask the host to give you Contributor access.'
-            : 'That buzz did not go through. Tap again.';
+          state.error = 'That buzz did not go through. Check the connection and try again.';
         }
         pending = false; render();
       }
@@ -554,8 +629,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
         if (info && info.error) state.error = 'Lost the connection to the game. Reload the page to rejoin.';
         const g = state.game, w = state.winner;
         let phase;
-        if (wonRound === g.round) phase = 'won';
-        else if (w) phase = (w.uid === uid) ? 'won' : 'lost';
+        if (w) phase = (w.uid === uid) ? 'won' : 'lost';
         else if (!g.open) phase = 'closed';
         else if (g.only && g.only !== me.team) phase = 'locked';
         else phase = 'open';
@@ -565,67 +639,70 @@ button { font: inherit; color: inherit; cursor: pointer; }
         else if (phase === 'locked') { label = 'Locked'; text = 'Steal round: only ' + TEAMS[g.only].name + ' can buzz.'; }
         else if (phase === 'won') { label = 'First!'; text = 'Say your answer out loud.'; }
         else { label = 'Too slow'; text = w.name + ' buzzed first.'; }
-        if (phase === 'open' && canWrite === false) { label = 'No access'; text = 'Ask the host to set Share access to Contributor.'; }
         if (pending) label = '\u2026';
         buzzer.dataset.phase = phase;
-        buzzer.disabled = phase !== 'open' || pending || canWrite === false;
+        buzzer.disabled = phase !== 'open' || pending;
         buzzer.textContent = label;
         sub.textContent = text;
-        if (g.scoresVisible) {
-          sGenz.textContent = String(g.genz);
-          sMill.textContent = String(g.mill);
-          mini.hidden = false;
-          scoresHidden.hidden = true;
-        } else {
-          mini.hidden = true;
-          scoresHidden.hidden = false;
-        }
+        sGenz.textContent = String(g.genz);
+        sMill.textContent = String(g.mill);
         notice.textContent = noticeText();
         if (phase === 'won' && prevPhase !== 'won') playBuzz();
         prevPhase = phase;
       }
-      conn = connect(db, render);
+      conn = connect(roomRef, render);
       loadTimer = setTimeout(function () { if (!state.loaded) { state.slow = true; render(); } }, 10000);
       render();
     }
 
-    if (me) showGame(); else showJoin();
+    if (me && roomCode) showGame(); else showJoin();
     return stop;
   }
 
   /* ---------- entry ---------- */
-  async function getCap(name) {
-    try { return (window.claude && window.claude.use) ? await window.claude.use(name) : null; } catch (e) { return null; }
-  }
   function route() {
-    const hash = location.hash.replace('#', '');
-    return (hash === 'host' || hash === 'play' || hash === 'laptop') ? hash : 'home';
+    const parts = location.hash.slice(1).split('/');
+    const view = parts[0];
+    return {
+      view: (view === 'host' || view === 'play' || view === 'laptop') ? view : 'home',
+      code: (parts[1] || '').trim().toUpperCase()
+    };
   }
   async function mount() {
     if (cleanup) { cleanup(); cleanup = null; }
     const my = ++mountId;
     state.game = freshGame(); state.winner = null; state.error = ''; state.loaded = false; state.slow = false;
     const r = route();
-    if (r === 'home') { cleanup = homeView(); return; }
-    if (r === 'laptop') { cleanup = stageView('local', null, true); return; }
+    if (r.view === 'home') { cleanup = homeView(); return; }
+    if (r.view === 'laptop') { cleanup = stageView('local', null, ''); return; }
     app.replaceChildren(h('div', { class: 'card' }, h('p', { text: 'Connecting\u2026' })));
-    const results = await Promise.all([getCap('db'), getCap('user')]);
-    if (my !== mountId) return;
-    const db = results[0], user = results[1];
-    if (r === 'host') {
-      if (!db) { cleanup = blockedCard('Live buzzing is not available here', 'This view cannot reach the shared game. Same screen works on any laptop without it.'); return; }
-      let canControl = false;
-      try { canControl = user ? !!(await user.canEdit()) : false; } catch (e) { /* view only */ }
+    try {
+      const session = await connectFirebase();
       if (my !== mountId) return;
-      cleanup = stageView('db', db, canControl);
-      return;
+      if (r.view === 'host') {
+        let code = r.code, roomRef;
+        if (code) {
+          roomRef = session.db.ref('games/' + code);
+          const snap = await roomRef.once('value');
+          if (!snap.exists() || snap.child('hostUid').val() !== session.uid) {
+            cleanup = blockedCard('Host room unavailable', 'Open the host screen in the browser that created this game.');
+            return;
+          }
+        } else {
+          const room = await createRoom(session.db, session.uid);
+          code = room.code;
+          roomRef = room.ref;
+          history.replaceState(null, '', location.href.split('#')[0] + '#host/' + code);
+        }
+        if (my !== mountId) return;
+        cleanup = stageView('db', roomRef, code);
+        return;
+      }
+      cleanup = playView(session.db, session.uid, r.code);
+    } catch (e) {
+      if (my !== mountId) return;
+      cleanup = blockedCard('Game connection is not ready', e && e.message ? e.message : 'Check the Firebase configuration and try again.');
     }
-    let uid = null, canWrite = null;
-    try { uid = user ? await user.id() : null; } catch (e) { /* none */ }
-    if (!db || !uid) { cleanup = blockedCard('Phone buzzing needs a Claude sign-in', 'Open this link while signed in to Claude. Without an account, play on the Same screen.'); return; }
-    try { canWrite = await user.can('data.write'); } catch (e) { /* unknown */ }
-    if (my !== mountId) return;
-    cleanup = playView(db, uid, canWrite);
   }
   window.addEventListener('hashchange', mount);
   mount();
